@@ -1,0 +1,1 @@
+& "C:\Users\Tiara\Documents\loopLink_frontend\node_modules\.bin\next" dev
