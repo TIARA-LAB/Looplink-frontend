@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import {
-  asItems, authApi, collectionsApi, materialsApi, marketplaceApi, organizationsApi,
+  asItems, collectionsApi, materialsApi, marketplaceApi, organizationsApi,
   traceabilityApi, tradingApi, type Listing, type MaterialType, type Organization,
   type Transaction, type Collection, type Batch, type BuyerRequirement
 } from "@/services/looplinkService";
@@ -54,7 +54,7 @@ export default function LoopLinkWorkspace() {
   const [batches, setBatches] = useState<Batch[]>([]);
   const [facilities, setFacilities] = useState<any[]>([]);
   const [members, setMembers] = useState<any[]>([]);
-  const [organization, setOrganization] = useState<Organization | null>(null);
+  const [organization, setOrganizationDetails] = useState<Organization | null>(null);
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -105,11 +105,11 @@ export default function LoopLinkWorkspace() {
           organizationsApi.facilities(activeOrganizationId).catch(() => []),
           organizationsApi.members(activeOrganizationId).catch(() => []),
         ]);
-        setOrganization(org);
+        setOrganizationDetails(org);
         setFacilities(facilityList);
         setMembers(memberList);
       } else {
-        setOrganization(null);
+        setOrganizationDetails(null);
         setFacilities([]);
         setMembers([]);
       }
