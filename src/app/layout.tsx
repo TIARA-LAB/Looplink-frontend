@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import "./globals.css";
+import "./looplink-workspace.css";
 import { AuthGuard } from "@/components/layout/auth-guard";
 import { QueryProvider } from "@/components/layout/query-provider";
 
