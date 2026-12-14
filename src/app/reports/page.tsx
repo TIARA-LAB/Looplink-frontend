@@ -45,7 +45,7 @@ export default function ReportsPage() {
     { id: 2, name: "PET Plastic Flakes", quantity: "8.0", price: 380, status: "completed" },
   ];
 
-  const statusColors = {
+  const statusColors: Record<string, string> = {
     Active: "bg-green-100 text-green-800",
     Pending: "bg-amber-100 text-amber-800",
     Completed: "bg-green-100 text-green-800",
@@ -170,13 +170,13 @@ export default function ReportsPage() {
                         <td>{m.quantity} tonnes</td>
                         <td className="price">£{m.price.toLocaleString()}</td>
                         <td>
-                          <Badge tone={statusColors[m.status] || "gray"}>
+                          <Badge tone={m.status === "Active" || m.status === "Completed" ? "lime" : m.status === "Pending" ? "amber" : "gray"}>
                             {m.status}
                           </Badge>
                         </td>
                         <td>{m.location}</td>
                         <td>
-                          <Icon name="eye" size={16} />
+                          <Icon name="search" size={16} />
                         </td>
                       </tr>
                     ))}
