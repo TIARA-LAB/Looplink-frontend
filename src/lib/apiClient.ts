@@ -5,6 +5,7 @@ export type ApiClientConfig = {
   setTokens: (tokens: { accessToken: string; refreshToken: string }) => void;
   onUnauthenticated: () => void;
 };
+
 type RequestInitExtended = RequestInit & { idempotencyKey?: string };
 type ApiEnvelope<T> = { data: T };
 
@@ -30,7 +31,7 @@ export class ApiClient {
     if (!this.refreshInFlight) {
       this.refreshInFlight = (async () => {
         try {
-          const response = await fetch(\`\${this.baseUrl}/auth/refresh\`, {
+          const response = await fetch(this.baseUrl + "/auth/refresh", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             credentials: "include",
@@ -52,13 +53,13 @@ export class ApiClient {
   }
 
   private async request<T>(input: string, init: RequestInitExtended = {}, retried = false): Promise<T> {
-    const url = input.startsWith("http") ? input : \`\${this.baseUrl}\${input}\`;
+    const url = input.startsWith("http") ? input : this.baseUrl + input;
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
       ...(init.headers as Record<string, string> | undefined),
     };
     const token = this.getAccessToken();
-    if (token) headers.Authorization = \`Bearer \${token}\`;
+    if (token) headers.Authorization = "Bearer " + token;
     if (init.idempotencyKey) headers["Idempotency-Key"] = init.idempotencyKey;
     const body = init.body ? JSON.stringify(init.body) : undefined;
     const response = await fetch(url, { ...init, headers, body, credentials: "include" } as RequestInit);
@@ -70,7 +71,7 @@ export class ApiClient {
     }
     if (!response.ok) {
       const text = await response.text().catch(() => "");
-      let message = \`Request failed with status \${response.status}\`;
+      let message = "Request failed with status " + response.status;
       let fields: Record<string, string[]> | undefined;
       try {
         const json = JSON.parse(text);
@@ -86,12 +87,23 @@ export class ApiClient {
     return await response.json() as T;
   }
 
-  get<T>(input: string, init?: RequestInit) { return this.request<T>(input, { ...init, method: "GET" }); }
-  post<T>(input: string, body?: unknown, init?: RequestInitExtended) { return this.request<T>(input, { ...init, method: "POST", body: body as BodyInit | null | undefined }); }
-  put<T>(input: string, body?: unknown, init?: RequestInit) { return this.request<T>(input, { ...init, method: "PUT", body: body as BodyInit | null | undefined }); }
-  patch<T>(input: string, body?: unknown, init?: RequestInit) { return this.request<T>(input, { ...init, method: "PATCH", body: body as BodyInit | null | undefined }); }
-  delete<T>(input: string, init?: RequestInit) { return this.request<T>(input, { ...init, method: "DELETE" }); }
+  get<T>(input: string, init?: RequestInit) {
+    return this.request<T>(input, { ...init, method: "GET" });
+  }
+  post<T>(input: string, body?: unknown, init?: RequestInitExtended) {
+    return this.request<T>(input, { ...init, method: "POST", body: body as BodyInit | null | undefined });
+  }
+  put<T>(input: string, body?: unknown, init?: RequestInit) {
+    return this.request<T>(input, { ...init, method: "PUT", body: body as BodyInit | null | undefined });
+  }
+  patch<T>(input: string, body?: unknown, init?: RequestInit) {
+    return this.request<T>(input, { ...init, method: "PATCH", body: body as BodyInit | null | undefined });
+  }
+  delete<T>(input: string, init?: RequestInit) {
+    return this.request<T>(input, { ...init, method: "DELETE" });
+  }
 }
+
 export class ApiError extends Error {
   readonly status: number;
   readonly body: string;
