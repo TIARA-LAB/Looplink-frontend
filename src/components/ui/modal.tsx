@@ -217,8 +217,8 @@ type ModalProps = {
 };
 
 export function Modal({ title, subtitle, children, close }: ModalProps) {
-  const ref = useRef<HTMLElement>(null);
-  const overlayRef = useRef<HTMLElement>(null);
+  const ref = useRef<HTMLDivElement>(null);
+  const overlayRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
