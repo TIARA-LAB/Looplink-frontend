@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import { Icon } from "@/components/ui/icon";
 
 export function Toast({
   title,
