@@ -118,14 +118,14 @@ export default function LoopLinkWorkspace() {
       setTransactions(transactionList);
       setBatches(items(batchData));
       const collectionLists = await Promise.all(transactionList.map((tx) => collectionsApi.list({ transactionId: tx.id, page: 1, limit: 100 }).catch(() => [])));
-      const collectionItems = collectionLists.flatMap((list) => items(list as any));
+      const collectionItems = collectionLists.flatMap((list) => items<Collection>(list as any));
       setCollections(collectionItems);
       const [assignmentItems, transportItems] = await Promise.all([
         collectionsApi.assignments(undefined, 1, 100).catch(() => []),
         collectionsApi.transportJobs(undefined, 1, 100).catch(() => []),
       ]);
-      setAssignments(items(assignmentItems as any));
-      setTransportJobs(items(transportItems as any));
+      setAssignments(items<any>(assignmentItems as any));
+      setTransportJobs(items<any>(transportItems as any));
       if (activeOrganizationId) {
         const [org, facilityList, memberList] = await Promise.all([
           organizationsApi.get(activeOrganizationId).catch(() => null),
