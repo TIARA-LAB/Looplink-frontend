@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import {
-  asItems, collectionsApi, materialsApi, marketplaceApi, organizationsApi,
+  asItems, authApi, collectionsApi, materialsApi, marketplaceApi, organizationsApi,
   traceabilityApi, tradingApi, type Listing, type MaterialType, type Organization,
   type Transaction, type Collection, type Batch, type BuyerRequirement
 } from "@/services/looplinkService";
