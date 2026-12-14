@@ -12,9 +12,7 @@ import { Sidebar } from "@/components/layout/sidebar";
 
 export default function SettingsPage() {
   const router = useRouter();
-  const { org } = useAuthStore(
-    (state: { org: string }) => ({ org: state.org })
-  );
+  const org = useAuthStore((state) => state.organizations.find((item) => item.id === state.organizationId)?.name ?? "");
 
   const [orgName, setOrgName] = useState(org || "");
 
