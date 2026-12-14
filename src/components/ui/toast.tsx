@@ -54,7 +54,7 @@ export function useToast() {
   });
 
   const show = (opts: { title: string; description?: string; duration?: number }) => {
-    setToast({ show: true, ...opts });
+    setToast({ show: true, title: opts.title, description: opts.description ?? "" });
   };
 
   const hide = () => setToast((t) => ({ ...t, show: false }));
