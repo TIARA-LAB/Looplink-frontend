@@ -26,7 +26,7 @@ interface TransactionItem {
 interface PurchasedItem {
   id: number;
   name: string;
-  quantity: number;
+  quantity: number | string;
   price: number;
   status: "pending" | "completed" | "in progress";
 }
@@ -55,8 +55,8 @@ export default function TransactionsPage() {
 
   const statusInfo = {
     PENDING: { label: "Pending", tone: "amber" as const },
-    CONFIRMED: { label: "Confirmed", tone: "blue" as const },
-    COMPLETED: { label: "Completed", tone: "green" as const },
+    CONFIRMED: { label: "Confirmed", tone: "forest" as const },
+    COMPLETED: { label: "Completed", tone: "lime" as const },
     CANCELLED: { label: "Cancelled", tone: "gray" as const },
   };
 
