@@ -148,3 +148,14 @@ body{background:var(--ll-bg);color:var(--ll-text)}
 .ll-detail-grid strong{font-size:11px;overflow-wrap:anywhere}
 .ll-detail-view .ll-form-actions{margin-top:16px}
 @media(max-width:760px){.ll-org-wrap{display:none}.ll-detail-grid{grid-template-columns:1fr 1fr}}
+
+
+/* Collection operations: assignment, transport and scale verification */
+.ll-card-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
+.ll-ops-sublist{display:grid;gap:8px;margin-top:15px;padding-top:13px;border-top:1px solid var(--ll-border)}
+.ll-ops-sublist>strong{font-size:10px;color:var(--ll-muted);text-transform:uppercase;letter-spacing:.07em;margin-top:5px}
+.ll-ops-sublist>div{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:11px}
+.ll-ops-sublist>div>span{min-width:0;overflow-wrap:anywhere;color:var(--ll-text)}
+.ll-ops-sublist>div>button{border:0;background:var(--ll-green-soft);color:var(--ll-forest);border-radius:5px;padding:6px 9px;font-size:10px;font-weight:650;white-space:nowrap}
+.ll-ops-sublist>div>button:hover{background:#e1ecd6}
+@media(max-width:640px){.ll-card-actions>.ll-btn{flex:1}.ll-ops-sublist>div{align-items:flex-start;flex-direction:column}.ll-ops-sublist>div>button{align-self:flex-start}}
