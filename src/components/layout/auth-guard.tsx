@@ -15,7 +15,7 @@ export function AuthGuard({ children }: Readonly<{ children: React.ReactNode }>)
 
   useEffect(() => {
     let active = true;
-    useAuthStore.persist.rehydrate().finally(() => {
+    Promise.resolve(useAuthStore.persist.rehydrate()).finally(() => {
       if (active) setHydrated(true);
     });
     return () => { active = false; };
