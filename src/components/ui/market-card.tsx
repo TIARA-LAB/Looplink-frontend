@@ -1,6 +1,8 @@
 "use client";
 
 import { cn } from "@/lib/utils";
+import type { ReactNode } from "react";
+import { Icon } from "@/components/ui/icon";
 
 export function MarketCard({
   children,
