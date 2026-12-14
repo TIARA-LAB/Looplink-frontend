@@ -42,7 +42,7 @@ export function Topbar({
             <Icon name="search" size={17} />
             <input
               placeholder="Search anything..."
-              onChange={(e) => onSearch?.(e.target.value)}
+              onChange={() => onSearch?.()}
             />
             <kbd>⌘ K</kbd>
           </label>
