@@ -52,6 +52,9 @@ export default function LoopLinkWorkspace() {
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [collections, setCollections] = useState<Collection[]>([]);
   const [batches, setBatches] = useState<Batch[]>([]);
+  const [selectedBatch, setSelectedBatch] = useState<Batch | null>(null);
+  const [batchDetail, setBatchDetail] = useState<Batch | null>(null);
+  const [batchDetailLoading, setBatchDetailLoading] = useState(false);
   const [facilities, setFacilities] = useState<any[]>([]);
   const [members, setMembers] = useState<any[]>([]);
   const [organization, setOrganizationDetails] = useState<Organization | null>(null);
@@ -77,6 +80,19 @@ export default function LoopLinkWorkspace() {
     setSearch("");
     setModal(null);
   }
+  async function openBatchDetails(batch: Batch) {
+    setSelectedBatch(batch);
+    setBatchDetail(null);
+    setBatchDetailLoading(true);
+    try {
+      setBatchDetail(await traceabilityApi.batch(batch.id));
+    } catch (reason) {
+      flash(reason instanceof Error ? reason.message : "Unable to load the batch history.");
+    } finally {
+      setBatchDetailLoading(false);
+    }
+  }
+
   async function loadWorkspace() {
     setLoading(true);
     setError("");
@@ -265,7 +281,7 @@ export default function LoopLinkWorkspace() {
 
           {page === "Collections" && <Panel><div className="ll-panel-head"><div><h2>Collection requests</h2><p>Pickup and delivery coordination.</p></div></div>{collections.length ? <div className="ll-cards">{collections.map((item) => <article className="ll-card" key={item.id}><Pill>{item.status}</Pill><h3>Collection {item.id.slice(0, 8)}</h3><p>Transaction: {item.transactionId}</p><div><span>Estimated quantity</span><strong>{item.estimatedQuantity} {item.unit}</strong></div><div><span>Pickup</span><strong>{String((item.pickupAddress as any)?.city ?? "Address recorded")}</strong></div><div><span>Scheduled</span><strong>{item.scheduledAt ? new Date(String(item.scheduledAt)).toLocaleString() : "Not scheduled"}</strong></div></article>)}</div> : <Empty title="No collection requests" detail="Create a collection from a confirmed transaction." />}</Panel>}
 
-          {page === "Traceability" && <Panel><div className="ll-panel-head"><div><h2>Material batches</h2><p>Registered material batches and custody records.</p></div></div>{batches.length ? <div className="ll-cards">{batches.map((item) => <article className="ll-card" key={item.id}><Pill>{item.status}</Pill><h3>{item.batchNumber}</h3><p>{item.materialType?.name ?? "Material batch"}</p><div><span>Quantity</span><strong>{item.quantity} {item.unit}</strong></div><div><span>Batch ID</span><strong>{item.id}</strong></div></article>)}</div> : <Empty title="No traceability batches yet" detail="Register a batch to begin recording its material journey." />}</Panel>}
+          {page === "Traceability" && <Panel><div className="ll-panel-head"><div><h2>Material batches</h2><p>Registered material batches and custody records.</p></div></div>{batches.length ? <div className="ll-cards">{batches.map((item) => <article className="ll-card" key={item.id}><Pill>{item.status}</Pill><h3>{item.batchNumber}</h3><p>{item.materialType?.name ?? "Material batch"}</p><div><span>Quantity</span><strong>{item.quantity} {item.unit}</strong></div><div><span>Batch ID</span><strong>{item.id}</strong></div><button className="ll-btn ll-secondary" type="button" onClick={() => void openBatchDetails(item)}>View material journey →</button></article>)}</div> : <Empty title="No traceability batches yet" detail="Register a batch to begin recording its material journey." />}</Panel>}
 
           {page === "Facilities" && <Panel><div className="ll-panel-head"><div><h2>Organisation facilities</h2><p>Collection and delivery locations.</p></div></div>{facilities.length ? <div className="ll-cards">{facilities.map((item) => <article className="ll-card" key={item.id}><Pill>{item.status ?? "Facility"}</Pill><h3>{item.name}</h3><p>{[item.address, item.city, item.state].filter(Boolean).join(", ")}</p></article>)}</div> : <Empty title="No facilities registered" detail="Create a facility for your organisation." />}</Panel>}
 
@@ -277,6 +293,7 @@ export default function LoopLinkWorkspace() {
         </main>
       </div>
 
+      {selectedBatch && <ModalShell title={`Material journey · ${selectedBatch.batchNumber}`} close={() => { setSelectedBatch(null); setBatchDetail(null); }}><div className="ll-batch-detail">{batchDetailLoading ? <p>Loading batch history…</p> : batchDetail ? <><div className="ll-detail-grid"><div><small>Status</small><strong>{batchDetail.status}</strong></div><div><small>Quantity</small><strong>{batchDetail.quantity} {batchDetail.unit}</strong></div><div><small>Material</small><strong>{batchDetail.materialType?.name ?? "Material"}</strong></div><div><small>Batch ID</small><strong>{batchDetail.id}</strong></div></div><h3>Recorded lineage and custody data</h3><pre>{JSON.stringify({ lineage: batchDetail.lineage ?? batchDetail.parentBatch ?? null, movements: batchDetail.movements ?? [], custodyEvents: batchDetail.custodyEvents ?? batchDetail.custodyHistory ?? [] }, null, 2)}</pre></> : <p>Batch details could not be loaded. Close this window and try again.</p>}</div></ModalShell>}
       {modal === "detail" && selectedListing && <ModalShell title="Material listing details" close={() => setModal(null)}><div className="ll-detail-view"><Pill>{selectedListing.status}</Pill><h3>{selectedListing.title}</h3><p>{selectedListing.description || "No additional material description was provided."}</p><div className="ll-detail-grid"><div><small>Material type</small><strong>{selectedListing.materialType?.name ?? "Material"}</strong></div><div><small>Quantity</small><strong>{"quantity" in selectedListing ? selectedListing.quantity : (selectedListing.maxQuantity ?? selectedListing.minQuantity ?? "—")} {selectedListing.unit}</strong></div><div><small>Price / unit</small><strong>{"askingPrice" in selectedListing ? money(selectedListing.askingPrice, selectedListing.currency) : money(selectedListing.minPrice, selectedListing.currency)}</strong></div><div><small>Organisation</small><strong>{selectedListing.organization?.name ?? "—"}</strong></div><div><small>Facility</small><strong>{"facility" in selectedListing ? (selectedListing.facility?.name ?? "Not specified") : (selectedListing.location ?? "Not specified")}</strong></div><div><small>Listing ID</small><strong>{selectedListing.id}</strong></div></div><div className="ll-form-actions"><button className="ll-btn ll-secondary" onClick={() => setModal("offer")}>Make an offer</button>{"askingPrice" in selectedListing && <button className="ll-btn ll-primary" onClick={() => setModal("buy")}>Buy material</button>}</div></div></ModalShell>}
       {modal && <ModalShell title={({ listing: "Create a material listing", requirement: "Post a buyer requirement", facility: "Create a facility", batch: "Register a traceability batch", collection: "Arrange a collection", member: "Add an organisation member", offer: "Submit an offer", buy: "Purchase material", detail: "Material listing details" } as Record<Exclude<Modal, null>, string>)[modal]} close={() => setModal(null)}>
         <form className="ll-form" onSubmit={submit}>
