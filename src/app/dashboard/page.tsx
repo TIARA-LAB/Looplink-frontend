@@ -1,6 +1,5 @@
 "use client";
 
-import Header from "./Header";
 import { useRouter } from "next/navigation";
 import { useAuthStore } from "@/store/auth";
 import { Button } from "@/components/ui/button";
