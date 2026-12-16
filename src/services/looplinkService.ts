@@ -98,6 +98,8 @@ export const organizationsApi = {
   list: (page = 1, limit = 20) =>
     get<PageResult<Organization> | Organization[]>(`/organizations${query({ page, limit })}`),
   get: (id: string) => get<Organization>(`/organizations/${encodeURIComponent(id)}`),
+  update: (id: string, input: { name?: string; type?: string }) =>
+    patch<Organization>(`/organizations/${encodeURIComponent(id)}`, input),
   facilities: (organizationId: string) =>
     get<Facility[]>(`/organizations/${encodeURIComponent(organizationId)}/facilities`),
   createFacility: (organizationId: string, input: Pick<Facility, "name" | "address" | "city" | "state">) =>
@@ -324,6 +326,20 @@ export const mcpApi = {
   rotateCredential: (id: string) => post<unknown>(`/mcp/credentials/${encodeURIComponent(id)}/rotate`, {}),
   executeCapability: (tool: string, input: { credentialId: string; scopes?: string[]; input?: Record<string, unknown> }) =>
     post<unknown>(`/mcp/capabilities/${encodeURIComponent(tool)}`, input),
+};
+
+export interface ReportSummary {
+  listingsCount: number;
+  requirementsCount: number;
+  transactionsCount: number;
+  completedTransactionsCount: number;
+  collectionsCount: number;
+  batchesCount: number;
+  totalVolume: number;
+  totalValue: number;
+}
+export const reportsApi = {
+  summary: () => get<ReportSummary>("/reports/summary"),
 };
 
 /** Normalise the pagination shape returned by the NestJS paginate helper. */

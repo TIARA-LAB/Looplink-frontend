@@ -3,14 +3,14 @@
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import {
-  asItems, authApi, collectionsApi, materialsApi, marketplaceApi, organizationsApi,
-  traceabilityApi, tradingApi, type Listing, type MaterialType, type Offer, type Organization,
-  type Transaction, type Collection, type Batch, type BuyerRequirement
+  asItems, authApi, collectionsApi, complianceApi, materialsApi, marketplaceApi, organizationsApi,
+  reportsApi, traceabilityApi, tradingApi, type Listing, type MaterialType, type Offer, type Organization,
+  type ReportSummary, type Transaction, type Collection, type Batch, type BuyerRequirement
 } from "@/services/looplinkService";
 import { useAuthStore } from "@/store/auth";
 
 type Page = "Overview" | "Marketplace" | "My Listings" | "Buyer Requirements" | "Offers" | "Transactions" | "Collections" | "Traceability" | "Facilities" | "Team" | "Reports" | "Settings";
-type Modal = "listing" | "requirement" | "facility" | "batch" | "collection" | "member" | "offer" | "buy" | null;
+type Modal = "listing" | "requirement" | "facility" | "batch" | "collection" | "member" | "offer" | "counter" | "verifyWeight" | "dispute" | "buy" | null;
 const navigation: { label: Page; icon: string }[] = [
   { label: "Overview", icon: "⌂" }, { label: "Marketplace", icon: "▦" },
   { label: "My Listings", icon: "□" }, { label: "Buyer Requirements", icon: "◎" },
@@ -45,6 +45,7 @@ export default function LoopLinkWorkspace({ initialPage = "Overview" }: { initia
   const [page, setPage] = useState<Page>(initialPage);
   const [modal, setModal] = useState<Modal>(null);
   const [selectedListing, setSelectedListing] = useState<Listing | BuyerRequirement | null>(null);
+  const [selectedOffer, setSelectedOffer] = useState<Offer | null>(null);
   const [selectedTransaction, setSelectedTransaction] = useState<Transaction | null>(null);
   const [listings, setListings] = useState<Listing[]>([]);
   const [requirements, setRequirements] = useState<BuyerRequirement[]>([]);
@@ -55,6 +56,9 @@ export default function LoopLinkWorkspace({ initialPage = "Overview" }: { initia
   const [batches, setBatches] = useState<Batch[]>([]);
   const [facilities, setFacilities] = useState<any[]>([]);
   const [members, setMembers] = useState<any[]>([]);
+  const [disputes, setDisputes] = useState<any[]>([]);
+  const [verifications, setVerifications] = useState<any[]>([]);
+  const [reportSummary, setReportSummary] = useState<ReportSummary | null>(null);
   const [organization, setOrganization] = useState<Organization | null>(null);
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
@@ -81,7 +85,7 @@ export default function LoopLinkWorkspace({ initialPage = "Overview" }: { initia
     setLoading(true);
     setError("");
     try {
-      const [profile, typeData, listingData, requirementData, offerData, transactionData, batchData] = await Promise.all([
+      const [profile, typeData, listingData, requirementData, offerData, transactionData, batchData, disputeData, summaryData] = await Promise.all([
         authApi.me(),
         materialsApi.types(),
         marketplaceApi.listings({ page: 1, limit: 100, status: "PUBLISHED" }),
@@ -89,6 +93,8 @@ export default function LoopLinkWorkspace({ initialPage = "Overview" }: { initia
         tradingApi.offers(1, 100).catch(() => []),
         tradingApi.transactions(1, 100),
         traceabilityApi.batches(activeOrganizationId ?? undefined, 1, 100),
+        complianceApi.disputes().catch(() => []),
+        reportsApi.summary().catch(() => null),
       ]);
       setUser(profile);
       const typeList = await Promise.all(typeData.map(async (type) => ({ ...type, grades: await materialsApi.grades(type.id).catch(() => []) })));
@@ -100,21 +106,26 @@ export default function LoopLinkWorkspace({ initialPage = "Overview" }: { initia
       setOffers(items(offerData as any));
       setTransactions(transactionList);
       setBatches(items(batchData));
+      setDisputes(items(disputeData as any));
+      setReportSummary(summaryData);
       const collectionLists = await Promise.all(transactionList.map((tx) => collectionsApi.list({ transactionId: tx.id, page: 1, limit: 100 }).catch(() => [])));
       setCollections(collectionLists.flatMap((list) => items(list as any)));
       if (activeOrganizationId) {
-        const [org, facilityList, memberList] = await Promise.all([
+        const [org, facilityList, memberList, verificationList] = await Promise.all([
           organizationsApi.get(activeOrganizationId).catch(() => null),
           organizationsApi.facilities(activeOrganizationId).catch(() => []),
           organizationsApi.members(activeOrganizationId).catch(() => []),
+          complianceApi.verifications(activeOrganizationId).catch(() => []),
         ]);
         setOrganization(org);
         setFacilities(facilityList);
         setMembers(memberList);
+        setVerifications(items(verificationList as any));
       } else {
         setOrganization(null);
         setFacilities([]);
         setMembers([]);
+        setVerifications([]);
       }
       if (!organizationId && organizations[0]?.id) setOrganization(organizations[0].id);
     } catch (reason) {
@@ -194,6 +205,31 @@ export default function LoopLinkWorkspace({ initialPage = "Overview" }: { initia
       } else if (modal === "member" && activeOrganizationId) {
         await organizationsApi.inviteMember(activeOrganizationId, { userId: String(form.get("userId")), role: String(form.get("role")) });
         flash("Organisation member added.");
+      } else if (modal === "counter" && selectedOffer) {
+        await tradingApi.counterOffer(selectedOffer.id, {
+          quantity: Number(form.get("quantity")),
+          unit: selectedOffer.unit,
+          price: Number(form.get("price")),
+          currency: selectedOffer.currency || "NGN",
+          message: String(form.get("message") || "") || undefined,
+        });
+        flash("Counter offer submitted.");
+      } else if (modal === "verifyWeight") {
+        await collectionsApi.verifyWeight({
+          batchId: String(form.get("batchId")),
+          verifiedQuantity: Number(form.get("verifiedQuantity")),
+          unit: String(form.get("unit")),
+          weighingLocation: String(form.get("weighingLocation") || "") || undefined,
+          scaleReference: String(form.get("scaleReference") || "") || undefined,
+        });
+        flash("Scale weight verified and recorded.");
+      } else if (modal === "dispute" && selectedTransaction) {
+        await complianceApi.createDispute({
+          transactionId: selectedTransaction.id,
+          disputeType: String(form.get("disputeType")),
+          reason: String(form.get("reason")),
+        });
+        flash("Dispute submitted for compliance review.");
       } else if ((modal === "offer" || modal === "buy") && selectedListing) {
         const quantity = Number(form.get("quantity"));
         if (modal === "buy") {
@@ -246,7 +282,7 @@ export default function LoopLinkWorkspace({ initialPage = "Overview" }: { initia
             {page === "Buyer Requirements" && <button className="ll-btn ll-primary" onClick={() => setModal("requirement")}>＋ Post requirement</button>}
             {page === "Facilities" && <button className="ll-btn ll-primary" onClick={() => setModal("facility")}>＋ Create facility</button>}
             {page === "Traceability" && <button className="ll-btn ll-primary" onClick={() => setModal("batch")}>＋ Register batch</button>}
-            {page === "Collections" && <button className="ll-btn ll-primary" onClick={() => { const tx = transactions.find((item) => !collections.some((collection) => collection.transactionId === item.id)); if (!tx) { flash("A transaction without a collection request is required first."); return; } setSelectedTransaction(tx); setModal("collection"); }}>＋ Create collection</button>}
+            {page === "Collections" && <><button className="ll-btn ll-secondary" onClick={() => setModal("verifyWeight")}>⚖ Verify weight</button><button className="ll-btn ll-primary" onClick={() => { const tx = transactions.find((item) => !collections.some((collection) => collection.transactionId === item.id)); if (!tx) { flash("A transaction without a collection request is required first."); return; } setSelectedTransaction(tx); setModal("collection"); }}>＋ Create collection</button></>}
             {(page === "Marketplace" || page === "My Listings" || page === "Overview") && <button className="ll-btn ll-primary" onClick={() => setModal("listing")}>＋ Create listing</button>}
           </div></div>
 
@@ -261,9 +297,9 @@ export default function LoopLinkWorkspace({ initialPage = "Overview" }: { initia
 
           {page === "Buyer Requirements" && <Panel><div className="ll-panel-head"><div><h2>Active buyer requirements</h2><p>Published demand from buyers on LoopLink.</p></div></div>{requirements.length ? <div className="ll-cards">{requirements.map((item) => <article className="ll-card" key={item.id}><Pill>{item.materialType?.name ?? "Material"}</Pill><h3>{item.materialType?.name ?? item.title}</h3><p>{item.organization?.name ?? "Buyer organisation"}</p><div><span>Quantity</span><strong>{item.minQuantity ?? "—"} – {item.maxQuantity ?? "—"} {item.unit}</strong></div><div><span>Budget</span><strong>{money(item.minPrice, item.currency)} – {money(item.maxPrice, item.currency)}</strong></div><div><span>Location</span><strong>{item.location ?? "Not specified"}</strong></div><button className="ll-btn ll-primary" onClick={() => { setSelectedListing(item); setModal("offer"); }}>Submit offer →</button></article>)}</div> : <Empty title="No active requirements" detail="Buyer requirements published by organisations will appear here." />}</Panel>}
 
-          {page === "Offers" && <Panel><div className="ll-panel-head"><div><h2>Offers inbox</h2><p>{offers.length} offers</p></div></div>{offers.length ? <div className="ll-table-wrap"><table className="ll-table"><thead><tr><th>Listing / Requirement</th><th>Quantity</th><th>Offer price</th><th>Status</th><th /></tr></thead><tbody>{offers.map((offer) => <tr key={offer.id}><td><strong>{String((offer as any).listing?.title ?? (offer as any).requirement?.title ?? offer.id.slice(0, 8))}</strong></td><td>{offer.quantity} {offer.unit}</td><td>{money(offer.price, offer.currency)}</td><td><Pill>{offer.status}</Pill></td><td>{(offer.status === "PENDING" || offer.status === "COUNTERED") && <div className="ll-row-actions"><button className="ll-text-btn" onClick={async () => { try { await tradingApi.acceptOffer(offer.id, offer.id); flash("Offer accepted and transaction created."); await loadWorkspace(); } catch (err) { flash(err instanceof Error ? err.message : "Could not accept offer."); } }}>Accept</button><button className="ll-text-btn" onClick={async () => { try { await tradingApi.rejectOffer(offer.id); flash("Offer rejected."); await loadWorkspace(); } catch (err) { flash(err instanceof Error ? err.message : "Could not reject offer."); } }}>Reject</button></div>}</td></tr>)}</tbody></table></div> : <Empty title="No offers yet" detail="Submit an offer from a listing or buyer requirement to start negotiating." />}</Panel>}
+          {page === "Offers" && <Panel><div className="ll-panel-head"><div><h2>Offers inbox</h2><p>{offers.length} offers</p></div></div>{offers.length ? <div className="ll-table-wrap"><table className="ll-table"><thead><tr><th>Listing / Requirement</th><th>Quantity</th><th>Offer price</th><th>Status</th><th /></tr></thead><tbody>{offers.map((offer) => <tr key={offer.id}><td><strong>{String((offer as any).listing?.title ?? (offer as any).requirement?.title ?? offer.id.slice(0, 8))}</strong></td><td>{offer.quantity} {offer.unit}</td><td>{money(offer.price, offer.currency)}</td><td><Pill>{offer.status}</Pill></td><td>{(offer.status === "PENDING" || offer.status === "COUNTERED") && <div className="ll-row-actions"><button className="ll-text-btn" onClick={() => { setSelectedOffer(offer); setModal("counter"); }}>Counter</button><button className="ll-text-btn" onClick={async () => { try { await tradingApi.acceptOffer(offer.id, offer.id); flash("Offer accepted and transaction created."); await loadWorkspace(); } catch (err) { flash(err instanceof Error ? err.message : "Could not accept offer."); } }}>Accept</button><button className="ll-text-btn" onClick={async () => { try { await tradingApi.rejectOffer(offer.id); flash("Offer rejected."); await loadWorkspace(); } catch (err) { flash(err instanceof Error ? err.message : "Could not reject offer."); } }}>Reject</button></div>}</td></tr>)}</tbody></table></div> : <Empty title="No offers yet" detail="Submit an offer from a listing or buyer requirement to start negotiating." />}</Panel>}
 
-          {page === "Transactions" && <Panel><div className="ll-panel-head"><div><h2>Transaction history</h2><p>{transactions.length} transactions</p></div></div><div className="ll-table-wrap"><table className="ll-table"><thead><tr><th>Reference</th><th>Quantity</th><th>Value</th><th>Status</th><th>Collection</th></tr></thead><tbody>{transactions.map((tx) => <tr key={tx.id}><td><strong>{tx.reference}</strong></td><td>{tx.agreedQuantity} {tx.unit}</td><td>{money(tx.totalAmount, tx.currency)}</td><td><Pill>{tx.status}</Pill></td><td>{collections.some((c) => c.transactionId === tx.id) ? "Requested" : <button className="ll-text-btn" onClick={() => { setSelectedTransaction(tx); setModal("collection"); }}>Arrange collection</button>}</td></tr>)}</tbody></table>{!transactions.length && <Empty title="No transactions yet" detail="Completed purchases and accepted offers will appear here." />}</div></Panel>}
+          {page === "Transactions" && <Panel><div className="ll-panel-head"><div><h2>Transaction history</h2><p>{transactions.length} transactions · {disputes.length} disputes</p></div></div><div className="ll-table-wrap"><table className="ll-table"><thead><tr><th>Reference</th><th>Quantity</th><th>Value</th><th>Status</th><th>Collection</th><th /></tr></thead><tbody>{transactions.map((tx) => <tr key={tx.id}><td><strong>{tx.reference}</strong></td><td>{tx.agreedQuantity} {tx.unit}</td><td>{money(tx.totalAmount, tx.currency)}</td><td><Pill>{tx.status}</Pill></td><td>{collections.some((c) => c.transactionId === tx.id) ? "Requested" : <button className="ll-text-btn" onClick={() => { setSelectedTransaction(tx); setModal("collection"); }}>Arrange collection</button>}</td><td><button className="ll-text-btn" onClick={() => { setSelectedTransaction(tx); setModal("dispute"); }}>Dispute</button></td></tr>)}</tbody></table>{!transactions.length && <Empty title="No transactions yet" detail="Completed purchases and accepted offers will appear here." />}</div></Panel>}
 
           {page === "Collections" && <Panel><div className="ll-panel-head"><div><h2>Collection requests</h2><p>Pickup and delivery coordination.</p></div></div>{collections.length ? <div className="ll-cards">{collections.map((item) => <article className="ll-card" key={item.id}><Pill>{item.status}</Pill><h3>Collection {item.id.slice(0, 8)}</h3><p>Transaction: {item.transactionId}</p><div><span>Estimated quantity</span><strong>{item.estimatedQuantity} {item.unit}</strong></div><div><span>Pickup</span><strong>{String((item.pickupAddress as any)?.city ?? "Address recorded")}</strong></div><div><span>Scheduled</span><strong>{item.scheduledAt ? new Date(String(item.scheduledAt)).toLocaleString() : "Not scheduled"}</strong></div></article>)}</div> : <Empty title="No collection requests" detail="Create a collection from a confirmed transaction." />}</Panel>}
 
@@ -273,13 +309,13 @@ export default function LoopLinkWorkspace({ initialPage = "Overview" }: { initia
 
           {page === "Team" && <Panel><div className="ll-panel-head"><div><h2>Organisation members</h2><p>{members.length} members</p></div><button className="ll-btn ll-secondary" onClick={() => setModal("member")}>＋ Add member</button></div>{members.length ? <div className="ll-table-wrap"><table className="ll-table"><thead><tr><th>Member</th><th>Email</th><th>Role</th><th>Status</th></tr></thead><tbody>{members.map((member) => <tr key={member.id}><td>{[member.user?.firstName, member.user?.lastName].filter(Boolean).join(" ") || member.user?.email || member.userId}</td><td>{member.user?.email ?? "—"}</td><td>{member.role}</td><td>{member.isActive === false ? "Inactive" : "Active"}</td></tr>)}</tbody></table></div> : <Empty title="No organisation members" detail="Add an existing LoopLink user to your organisation." />}</Panel>}
 
-          {page === "Reports" && <Panel><div className="ll-panel-head"><div><h2>Workspace report</h2><p>Export current records from the backend.</p></div><button className="ll-btn ll-secondary" onClick={() => { const csv = ["Listing,Quantity,Unit,Price,Currency,Status", ...listings.map((item) => [item.title,item.quantity,item.unit,item.askingPrice ?? "",item.currency ?? "NGN",item.status].map((v) => '"' + String(v).replaceAll('"','""') + '"').join(","))].join("\n"); const link = document.createElement("a"); link.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" })); link.download = "looplink-listings.csv"; link.click(); URL.revokeObjectURL(link.href); }}>↓ Export listings CSV</button></div><div className="ll-stats"><div><span>Listings</span><strong>{listings.length}</strong></div><div><span>Requirements</span><strong>{requirements.length}</strong></div><div><span>Transactions</span><strong>{transactions.length}</strong></div><div><span>Batches</span><strong>{batches.length}</strong></div></div><p className="ll-muted">Historical analytics and environmental impact totals are not available from the current API.</p></Panel>}
+          {page === "Reports" && <Panel><div className="ll-panel-head"><div><h2>Workspace report</h2><p>Live operational and recovery summary from the backend.</p></div><button className="ll-btn ll-secondary" onClick={() => { const csv = ["Listing,Quantity,Unit,Price,Currency,Status", ...listings.map((item) => [item.title,item.quantity,item.unit,item.askingPrice ?? "",item.currency ?? "NGN",item.status].map((v) => '"' + String(v).replaceAll('"','""') + '"').join(","))].join("\n"); const link = document.createElement("a"); link.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" })); link.download = "looplink-listings.csv"; link.click(); URL.revokeObjectURL(link.href); }}>↓ Export listings CSV</button></div><div className="ll-stats"><div><span>Listings</span><strong>{reportSummary?.listingsCount ?? listings.length}</strong></div><div><span>Transactions</span><strong>{reportSummary?.transactionsCount ?? transactions.length}</strong></div><div><span>Total volume</span><strong>{reportSummary ? `${reportSummary.totalVolume.toLocaleString()} units` : "—"}</strong></div><div><span>Trade value</span><strong>{reportSummary ? money(reportSummary.totalValue) : "—"}</strong></div></div></Panel>}
 
-          {page === "Settings" && <Panel><div className="ll-panel-head"><div><h2>Organisation profile</h2><p>Details returned by the organisation API.</p></div><Pill>{organization?.status ?? "Organisation"}</Pill></div><div className="ll-settings-grid"><label>Organisation name<input readOnly value={organization?.name ?? ""} /></label><label>Organisation type<input readOnly value={String(organization?.type ?? "Not provided")} /></label><label>Slug<input readOnly value={String(organization?.slug ?? "Not provided")} /></label><label>Current role<input readOnly value={activeMembership?.role ?? ""} /></label></div><p className="ll-muted">The backend currently does not expose an organisation profile update endpoint or an organisation-switch endpoint.</p></Panel>}
+          {page === "Settings" && <Panel><div className="ll-panel-head"><div><h2>Organisation profile &amp; verification</h2><p>Manage your organisation details and verification status.</p></div><Pill>{verifications[0]?.status ?? organization?.status ?? "Organisation"}</Pill></div><form className="ll-form" onSubmit={async (e) => { e.preventDefault(); if (!activeOrganizationId) return; const form = new FormData(e.currentTarget); try { await organizationsApi.update(activeOrganizationId, { name: String(form.get("name")), type: String(form.get("type")) }); flash("Organisation profile updated."); await loadWorkspace(); } catch (err) { flash(err instanceof Error ? err.message : "Could not update organisation."); } }}><div className="ll-settings-grid"><label>Organisation name<input name="name" defaultValue={organization?.name ?? ""} required /></label><label>Organisation type<select name="type" defaultValue={String(organization?.type ?? "WASTE_GENERATOR")}><option value="WASTE_GENERATOR">Waste generator</option><option value="RECYCLER">Recycler</option><option value="BUYER">Buyer</option><option value="MANUFACTURER">Manufacturer</option><option value="COLLECTOR">Collector</option><option value="LOGISTICS_PROVIDER">Logistics provider</option><option value="COMMUNITY_ORG">Community organisation</option></select></label><label>Slug<input readOnly value={String(organization?.slug ?? "Not provided")} /></label><label>Current role<input readOnly value={activeMembership?.role ?? ""} /></label></div><div className="ll-form-actions"><button type="button" className="ll-btn ll-secondary" onClick={async () => { if (!activeOrganizationId) return; try { await complianceApi.createVerification({ organizationId: activeOrganizationId, verificationType: "ORGANIZATION_VERIFICATION", status: "PENDING" }); flash("Verification request submitted."); await loadWorkspace(); } catch (err) { flash(err instanceof Error ? err.message : "Could not submit verification."); } }}>Request verification</button><button type="submit" className="ll-btn ll-primary">Save profile</button></div></form></Panel>}
         </main>
       </div>
 
-      {modal && <ModalShell title={({ listing: "Create a material listing", requirement: "Post a buyer requirement", facility: "Create a facility", batch: "Register a traceability batch", collection: "Arrange a collection", member: "Add an organisation member", offer: "Submit an offer", buy: "Purchase material" } as Record<Exclude<Modal, null>, string>)[modal]} close={() => setModal(null)}>
+      {modal && <ModalShell title={({ listing: "Create a material listing", requirement: "Post a buyer requirement", facility: "Create a facility", batch: "Register a traceability batch", collection: "Arrange a collection", member: "Add an organisation member", offer: "Submit an offer", counter: "Counter offer", verifyWeight: "Verify scale weight", dispute: "Raise a dispute", buy: "Purchase material" } as Record<Exclude<Modal, null>, string>)[modal]} close={() => setModal(null)}>
         <form className="ll-form" onSubmit={submit}>
           {(modal === "listing" || modal === "requirement" || modal === "batch") && <label className="ll-full">Material type<select name="materialTypeId" required defaultValue=""><option value="" disabled>Select material type</option>{materialTypes.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}
           {(modal === "listing" || modal === "requirement" || modal === "batch") && <label className="ll-full">Material grade<select name="materialGradeId" defaultValue=""><option value="">No grade selected</option>{materialTypes.flatMap((type) => (type.grades ?? []).map((grade) => <option key={grade.id} value={grade.id}>{type.name} · {grade.name}</option>))}</select></label>}
@@ -290,7 +326,10 @@ export default function LoopLinkWorkspace({ initialPage = "Overview" }: { initia
           {modal === "collection" && selectedTransaction && <><p className="ll-form-note ll-full">Transaction {selectedTransaction.reference} · {selectedTransaction.agreedQuantity} {selectedTransaction.unit}</p><label>Estimated quantity<input name="quantity" type="number" min="0.01" step="0.01" defaultValue={selectedTransaction.agreedQuantity} required /></label><label>Pickup street<input name="pickupStreet" required /></label><label>Pickup city<input name="pickupCity" required /></label><label>Pickup state<input name="pickupState" required /></label><label>Delivery street<input name="deliveryStreet" /></label><label>Delivery city<input name="deliveryCity" /></label><label>Delivery state<input name="deliveryState" /></label><label className="ll-full">Scheduled time<input name="scheduledAt" type="datetime-local" /></label></>}
           {modal === "member" && <><label className="ll-full">Existing LoopLink user ID<input name="userId" required /></label><label className="ll-full">Role<select name="role"><option value="STAFF">Staff</option><option value="ADMIN">Admin</option><option value="COLLECTOR">Collector</option><option value="VIEWER">Viewer</option><option value="OPERATIONS_MANAGER">Operations manager</option><option value="PROCUREMENT_MANAGER">Procurement manager</option><option value="FINANCE_MANAGER">Finance manager</option></select></label><p className="ll-form-note">The backend adds an existing user by user ID; it does not send email invitations.</p></>}
           {(modal === "offer" || modal === "buy") && selectedListing && <><p className="ll-form-note ll-full">{selectedListing.title} · {"quantity" in selectedListing ? selectedListing.quantity : selectedListing.maxQuantity} {selectedListing.unit}</p><label>Quantity<input name="quantity" type="number" min="0.01" step="0.01" max={"quantity" in selectedListing ? selectedListing.quantity : selectedListing.maxQuantity} defaultValue={"quantity" in selectedListing ? selectedListing.quantity : selectedListing.minQuantity} required /></label>{modal === "offer" && <label>Offer price (NGN)<input name="price" type="number" min="0.01" required /></label>}<p className="ll-form-note ll-full">{modal === "buy" ? "This creates a direct purchase transaction. Collection scheduling is a separate step." : "The offer endpoint accepts quantity, unit, price and currency."}</p></>}
-          <div className="ll-form-actions"><button type="button" className="ll-btn ll-secondary" onClick={() => setModal(null)}>Cancel</button><button type="submit" className="ll-btn ll-primary">{modal === "listing" ? "Publish listing" : modal === "requirement" ? "Post requirement" : modal === "facility" ? "Create facility" : modal === "batch" ? "Register batch" : modal === "collection" ? "Create collection" : modal === "member" ? "Add member" : modal === "buy" ? "Confirm purchase" : "Submit offer"}</button></div>
+          {modal === "counter" && selectedOffer && <><p className="ll-form-note ll-full">Current offer: {selectedOffer.quantity} {selectedOffer.unit} @ {money(selectedOffer.price, selectedOffer.currency)}</p><label>Quantity ({selectedOffer.unit})<input name="quantity" type="number" min="0.01" step="0.01" defaultValue={selectedOffer.quantity} required /></label><label>Counter price ({selectedOffer.currency})<input name="price" type="number" min="0.01" step="0.01" defaultValue={selectedOffer.price} required /></label><label className="ll-full">Message<textarea name="message" placeholder="Optional counter proposal note" /></label></>}
+          {modal === "verifyWeight" && <><label className="ll-full">Material batch<select name="batchId" required defaultValue="">{batches.length ? <option value="" disabled>Select batch</option> : <option value="" disabled>Register a batch in Traceability first</option>}{batches.map((b) => <option key={b.id} value={b.id}>{b.batchNumber} · {b.quantity} {b.unit}</option>)}</select></label><label>Verified quantity<input name="verifiedQuantity" type="number" min="0.01" step="0.01" required /></label><label>Unit<select name="unit"><option>KG</option><option>TONNE</option><option>UNIT</option></select></label><label>Weighing location<input name="weighingLocation" placeholder="e.g. Ikeja Weighbridge" /></label><label>Scale reference<input name="scaleReference" placeholder="e.g. SCALE-001" /></label></>}
+          {modal === "dispute" && selectedTransaction && <><p className="ll-form-note ll-full">Transaction {selectedTransaction.reference}</p><label className="ll-full">Dispute category<select name="disputeType"><option value="QUANTITY">Quantity discrepancy</option><option value="QUALITY">Quality mismatch</option><option value="DELIVERY">Delivery issue</option><option value="PAYMENT">Payment issue</option></select></label><label className="ll-full">Reason &amp; details<textarea name="reason" required placeholder="Describe the discrepancy or issue..." /></label></>}
+          <div className="ll-form-actions"><button type="button" className="ll-btn ll-secondary" onClick={() => setModal(null)}>Cancel</button><button type="submit" className="ll-btn ll-primary">{modal === "listing" ? "Publish listing" : modal === "requirement" ? "Post requirement" : modal === "facility" ? "Create facility" : modal === "batch" ? "Register batch" : modal === "collection" ? "Create collection" : modal === "member" ? "Add member" : modal === "counter" ? "Send counter offer" : modal === "verifyWeight" ? "Record weight" : modal === "dispute" ? "Submit dispute" : modal === "buy" ? "Confirm purchase" : "Submit offer"}</button></div>
         </form>
       </ModalShell>}
       {notice && <div className="ll-toast" role="status">{notice}<button onClick={() => setNotice("")}>×</button></div>}
