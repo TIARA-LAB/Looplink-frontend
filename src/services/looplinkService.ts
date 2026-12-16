@@ -214,9 +214,10 @@ export interface CreateRequirementInput {
   expiresAt?: string;
 }
 
-/** Negotiation and trade execution. There is intentionally no offers-list method:
- * the backend currently exposes offer submission and state transitions only. */
+/** Negotiation and trade execution. */
 export const tradingApi = {
+  offers: (page = 1, limit = 20) =>
+    get<PageResult<Offer> | Offer[]>(`/offers${query({ page, limit })}`),
   directPurchase: (input: { listingId: string; quantity: number; fulfillmentMode?: "SELF_MANAGED" | "PLATFORM_COORDINATED" }) =>
     post<Transaction>("/transactions/direct-purchase", input),
   transactions: (page = 1, limit = 20) =>

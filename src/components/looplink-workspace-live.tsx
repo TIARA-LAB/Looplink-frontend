@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "re
 import { useRouter } from "next/navigation";
 import {
   asItems, authApi, collectionsApi, materialsApi, marketplaceApi, organizationsApi,
-  traceabilityApi, tradingApi, type Listing, type MaterialType, type Organization,
+  traceabilityApi, tradingApi, type Listing, type MaterialType, type Offer, type Organization,
   type Transaction, type Collection, type Batch, type BuyerRequirement
 } from "@/services/looplinkService";
 import { useAuthStore } from "@/store/auth";
@@ -39,16 +39,17 @@ function ModalShell({ title, close, children }: { title: string; close: () => vo
   return <div className="ll-overlay" onMouseDown={close}><section className="ll-modal" role="dialog" aria-modal="true" aria-label={title} onMouseDown={(e) => e.stopPropagation()}><header><div><small>LOOPLINK WORKSPACE</small><h2>{title}</h2></div><button type="button" className="ll-icon-btn" onClick={close}>×</button></header>{children}</section></div>;
 }
 
-export default function LoopLinkWorkspace() {
+export default function LoopLinkWorkspace({ initialPage = "Overview" }: { initialPage?: Page }) {
   const router = useRouter();
   const { user, tokens, organizations, organizationId, setUser, setOrganization, clearAuth } = useAuthStore();
-  const [page, setPage] = useState<Page>("Overview");
+  const [page, setPage] = useState<Page>(initialPage);
   const [modal, setModal] = useState<Modal>(null);
   const [selectedListing, setSelectedListing] = useState<Listing | BuyerRequirement | null>(null);
   const [selectedTransaction, setSelectedTransaction] = useState<Transaction | null>(null);
   const [listings, setListings] = useState<Listing[]>([]);
   const [requirements, setRequirements] = useState<BuyerRequirement[]>([]);
   const [materialTypes, setMaterialTypes] = useState<MaterialType[]>([]);
+  const [offers, setOffers] = useState<Offer[]>([]);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [collections, setCollections] = useState<Collection[]>([]);
   const [batches, setBatches] = useState<Batch[]>([]);
@@ -80,11 +81,12 @@ export default function LoopLinkWorkspace() {
     setLoading(true);
     setError("");
     try {
-      const [profile, typeData, listingData, requirementData, transactionData, batchData] = await Promise.all([
+      const [profile, typeData, listingData, requirementData, offerData, transactionData, batchData] = await Promise.all([
         authApi.me(),
         materialsApi.types(),
         marketplaceApi.listings({ page: 1, limit: 100, status: "PUBLISHED" }),
         marketplaceApi.requirements({ page: 1, limit: 100, status: "ACTIVE" }),
+        tradingApi.offers(1, 100).catch(() => []),
         tradingApi.transactions(1, 100),
         traceabilityApi.batches(activeOrganizationId ?? undefined, 1, 100),
       ]);
@@ -95,6 +97,7 @@ export default function LoopLinkWorkspace() {
       const transactionList = items(transactionData);
       setListings(listingList);
       setRequirements(items(requirementData));
+      setOffers(items(offerData as any));
       setTransactions(transactionList);
       setBatches(items(batchData));
       const collectionLists = await Promise.all(transactionList.map((tx) => collectionsApi.list({ transactionId: tx.id, page: 1, limit: 100 }).catch(() => [])));
@@ -249,7 +252,7 @@ export default function LoopLinkWorkspace() {
 
           {page === "Overview" && <><section className="ll-hero"><div><small>BETTER TOGETHER. CIRCULAR FOREVER.</small><h2>Your materials.<br />Someone else’s next beginning.</h2><p>Connect, trade, and give valuable resources a second life.</p><button onClick={() => changePage("Marketplace")}>Explore the marketplace →</button></div><div className="ll-orbit">◌<span>↻</span></div></section><div className="ll-stats">
             <button onClick={() => changePage("My Listings")}><span>Published listings</span><strong>{listings.filter((item) => item.organization?.id === activeOrganizationId).length}</strong><small>From your organisation</small></button>
-            <button onClick={() => changePage("Offers")}><span>Offers inbox</span><strong>—</strong><small>Offer list endpoint unavailable</small></button>
+            <button onClick={() => changePage("Offers")}><span>Offers inbox</span><strong>{offers.filter((o) => o.status === "PENDING" || o.status === "COUNTERED").length}</strong><small>Pending offers</small></button>
             <button onClick={() => changePage("Transactions")}><span>Transactions</span><strong>{transactions.length}</strong><small>Live backend records</small></button>
             <button onClick={() => changePage("Collections")}><span>Collections</span><strong>{collections.length}</strong><small>Live collection requests</small></button>
           </div><div className="ll-two-col"><Panel><div className="ll-panel-head"><div><h2>Your active listings</h2><p>Published materials available in the marketplace.</p></div><button onClick={() => changePage("My Listings")}>View all →</button></div><ListingTable rows={listings.filter((item) => item.organization?.id === activeOrganizationId).slice(0, 5)} /></Panel><Panel><div className="ll-panel-head"><div><h2>Your impact</h2><p>Live traceability data</p></div><span className="ll-leaf">♧</span></div><div className="ll-impact-metrics"><strong>{batches.length}</strong><span>Registered batches</span><strong>{transactions.length}</strong><span>Transactions recorded</span></div><p className="ll-muted">Environmental impact totals and time-series analytics are not exposed by the current backend.</p></Panel></div></>}
@@ -258,7 +261,7 @@ export default function LoopLinkWorkspace() {
 
           {page === "Buyer Requirements" && <Panel><div className="ll-panel-head"><div><h2>Active buyer requirements</h2><p>Published demand from buyers on LoopLink.</p></div></div>{requirements.length ? <div className="ll-cards">{requirements.map((item) => <article className="ll-card" key={item.id}><Pill>{item.materialType?.name ?? "Material"}</Pill><h3>{item.materialType?.name ?? item.title}</h3><p>{item.organization?.name ?? "Buyer organisation"}</p><div><span>Quantity</span><strong>{item.minQuantity ?? "—"} – {item.maxQuantity ?? "—"} {item.unit}</strong></div><div><span>Budget</span><strong>{money(item.minPrice, item.currency)} – {money(item.maxPrice, item.currency)}</strong></div><div><span>Location</span><strong>{item.location ?? "Not specified"}</strong></div><button className="ll-btn ll-primary" onClick={() => { setSelectedListing(item); setModal("offer"); }}>Submit offer →</button></article>)}</div> : <Empty title="No active requirements" detail="Buyer requirements published by organisations will appear here." />}</Panel>}
 
-          {page === "Offers" && <Panel><Empty title="Offers inbox is not available yet" detail="The backend supports submitting, accepting, countering and rejecting offers, but it does not expose an endpoint to list offers. You can submit an offer from a listing or buyer requirement." /></Panel>}
+          {page === "Offers" && <Panel><div className="ll-panel-head"><div><h2>Offers inbox</h2><p>{offers.length} offers</p></div></div>{offers.length ? <div className="ll-table-wrap"><table className="ll-table"><thead><tr><th>Listing / Requirement</th><th>Quantity</th><th>Offer price</th><th>Status</th><th /></tr></thead><tbody>{offers.map((offer) => <tr key={offer.id}><td><strong>{String((offer as any).listing?.title ?? (offer as any).requirement?.title ?? offer.id.slice(0, 8))}</strong></td><td>{offer.quantity} {offer.unit}</td><td>{money(offer.price, offer.currency)}</td><td><Pill>{offer.status}</Pill></td><td>{(offer.status === "PENDING" || offer.status === "COUNTERED") && <div className="ll-row-actions"><button className="ll-text-btn" onClick={async () => { try { await tradingApi.acceptOffer(offer.id, offer.id); flash("Offer accepted and transaction created."); await loadWorkspace(); } catch (err) { flash(err instanceof Error ? err.message : "Could not accept offer."); } }}>Accept</button><button className="ll-text-btn" onClick={async () => { try { await tradingApi.rejectOffer(offer.id); flash("Offer rejected."); await loadWorkspace(); } catch (err) { flash(err instanceof Error ? err.message : "Could not reject offer."); } }}>Reject</button></div>}</td></tr>)}</tbody></table></div> : <Empty title="No offers yet" detail="Submit an offer from a listing or buyer requirement to start negotiating." />}</Panel>}
 
           {page === "Transactions" && <Panel><div className="ll-panel-head"><div><h2>Transaction history</h2><p>{transactions.length} transactions</p></div></div><div className="ll-table-wrap"><table className="ll-table"><thead><tr><th>Reference</th><th>Quantity</th><th>Value</th><th>Status</th><th>Collection</th></tr></thead><tbody>{transactions.map((tx) => <tr key={tx.id}><td><strong>{tx.reference}</strong></td><td>{tx.agreedQuantity} {tx.unit}</td><td>{money(tx.totalAmount, tx.currency)}</td><td><Pill>{tx.status}</Pill></td><td>{collections.some((c) => c.transactionId === tx.id) ? "Requested" : <button className="ll-text-btn" onClick={() => { setSelectedTransaction(tx); setModal("collection"); }}>Arrange collection</button>}</td></tr>)}</tbody></table>{!transactions.length && <Empty title="No transactions yet" detail="Completed purchases and accepted offers will appear here." />}</div></Panel>}
 
