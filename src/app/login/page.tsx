@@ -35,7 +35,6 @@ export default function LoginPage() {
         setAuth(result.user, { accessToken: result.accessToken, refreshToken: result.refreshToken }, result.organization ? [{ id: result.organization.id, name: result.organization.name, role: "OWNER" }] : []);
         setOrganization(result.organization?.id ?? null);
       }
-      await useAuthStore.persist.rehydrate();
       router.replace("/");
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Authentication failed. Please try again.");

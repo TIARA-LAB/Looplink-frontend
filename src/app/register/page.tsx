@@ -5,7 +5,8 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { RegisterInput, registerSchema } from "@/schemas/auth.schema";
-import { authService } from "@/services/authService";
+import { authApi } from "@/services/looplinkService";
+import { useAuthStore } from "@/store/auth";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -29,12 +30,17 @@ export default function RegisterPage() {
 
   async function onSubmit(input: RegisterInput) {
     try {
-      const res = await authService.register(input);
-      authService.setSession(res.user, {
-        accessToken: res.accessToken,
-        refreshToken: res.refreshToken,
+      const res = await authApi.register({
+        ...input,
+        organizationName: input.organizationName?.trim() || `${input.firstName}'s Workspace`,
       });
-      router.push("/dashboard");
+      useAuthStore.getState().setAuth(
+        res.user,
+        { accessToken: res.accessToken, refreshToken: res.refreshToken },
+        res.organization ? [{ id: res.organization.id, name: res.organization.name, role: "OWNER" }] : []
+      );
+      useAuthStore.getState().setOrganization(res.organization?.id ?? null);
+      router.replace("/");
     } catch (err) {
       const e = err as {
         response?: { data?: { message?: string } };
