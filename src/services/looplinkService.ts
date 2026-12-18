@@ -84,6 +84,11 @@ export interface Organization {
   name: string;
   slug?: string;
   type?: string;
+  description?: string | null;
+  email?: string | null;
+  phone?: string | null;
+  website?: string | null;
+  logoUrl?: string | null;
   status?: string;
   [key: string]: unknown;
 }
@@ -98,8 +103,20 @@ export const organizationsApi = {
   list: (page = 1, limit = 20) =>
     get<PageResult<Organization> | Organization[]>(`/organizations${query({ page, limit })}`),
   get: (id: string) => get<Organization>(`/organizations/${encodeURIComponent(id)}`),
-  update: (id: string, input: { name?: string; type?: string }) =>
-    patch<Organization>(`/organizations/${encodeURIComponent(id)}`, input),
+  update: (
+    id: string,
+    input: {
+      name?: string;
+      type?: string;
+      description?: string;
+      email?: string;
+      phone?: string;
+      website?: string;
+      logoUrl?: string;
+    }
+  ) => patch<Organization>(`/organizations/${encodeURIComponent(id)}`, input),
+  uploadLogo: (id: string, logoUrl: string) =>
+    post<Organization>(`/organizations/${encodeURIComponent(id)}/logo`, { logoUrl }),
   facilities: (organizationId: string) =>
     get<Facility[]>(`/organizations/${encodeURIComponent(organizationId)}/facilities`),
   createFacility: (organizationId: string, input: Pick<Facility, "name" | "address" | "city" | "state">) =>
@@ -253,8 +270,16 @@ export interface Transaction {
 export const collectionsApi = {
   list: (params: { transactionId?: string; page?: number; limit?: number } = {}) =>
     get<PageResult<Collection> | Collection[]>(`/collections${query(params)}`),
-  create: (input: { transactionId: string; pickupAddress: unknown; deliveryAddress?: unknown; estimatedQuantity: number; unit: string; scheduledAt?: string }) =>
-    post<Collection>("/collections", input),
+  create: (input: {
+    transactionId: string;
+    pickupAddress: unknown;
+    deliveryAddress?: unknown;
+    estimatedQuantity: number;
+    unit: string;
+    scheduledAt?: string;
+    materialTypeId?: string;
+    materialGradeId?: string;
+  }) => post<Collection>("/collections", input),
   verifyWeight: (input: { batchId: string; verifiedQuantity: number; unit: string; weighingLocation?: string; scaleReference?: string }) =>
     post<unknown>("/collections/verify-weight", input),
   assignments: (collectionRequestId?: string, page = 1, limit = 20) =>
@@ -270,7 +295,20 @@ export const collectionsApi = {
   updateTransportJob: (id: string, input: { status?: string; pickedUpAt?: string; deliveredAt?: string }) =>
     patch<unknown>(`/collections/transport-jobs/${encodeURIComponent(id)}`, input),
 };
-export interface Collection { id: string; transactionId: string; status: string; estimatedQuantity: number; unit: string; pickupAddress?: unknown; deliveryAddress?: unknown; [key: string]: unknown }
+export interface Collection {
+  id: string;
+  transactionId: string;
+  status: string;
+  estimatedQuantity: number;
+  unit: string;
+  pickupAddress?: unknown;
+  deliveryAddress?: unknown;
+  materialTypeId?: string | null;
+  materialGradeId?: string | null;
+  materialType?: MaterialType | null;
+  materialGrade?: MaterialGrade | null;
+  [key: string]: unknown;
+}
 
 /** Batch inventory and append-only traceability events. */
 export const traceabilityApi = {
