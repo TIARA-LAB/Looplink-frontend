@@ -7,6 +7,7 @@ import {
   authApi,
   collectionsApi,
   complianceApi,
+  financeApi,
   materialsApi,
   marketplaceApi,
   organizationsApi,
@@ -27,6 +28,8 @@ import {
 } from "@/services/looplinkService";
 import { useAuthStore } from "@/store/auth";
 import { buildSearchDictionary, correctSearchQuery, matchesFuzzyText } from "@/lib/fuzzySearch";
+import { buildQrMatrix } from "@/lib/qrMatrix";
+import { calculateIndicativeValuation, toKg } from "@/lib/materialValuation";
 
 type Page =
   | "Overview"
@@ -37,6 +40,7 @@ type Page =
   | "Transactions"
   | "Collections"
   | "Traceability"
+  | "Finance"
   | "Facilities"
   | "Team"
   | "Company Profile"
@@ -55,6 +59,10 @@ type Modal =
   | "verifyWeight"
   | "dispute"
   | "buy"
+  | "passport"
+  | "dispatch"
+  | "payment"
+  | "permit"
   | null;
 
 type ThemeMode = "light" | "dark";
@@ -68,6 +76,7 @@ const navigation: { label: Page; icon: string }[] = [
   { label: "Transactions", icon: "⇄" },
   { label: "Collections", icon: "▱" },
   { label: "Traceability", icon: "⌘" },
+  { label: "Finance", icon: "₦" },
   { label: "Facilities", icon: "▤" },
   { label: "Team", icon: "♧" },
   { label: "Company Profile", icon: "◈" },
@@ -191,6 +200,12 @@ export default function LoopLinkWorkspace({ initialPage = "Overview" }: { initia
   const [selectedListing, setSelectedListing] = useState<Listing | BuyerRequirement | null>(null);
   const [selectedOffer, setSelectedOffer] = useState<Offer | null>(null);
   const [selectedTransaction, setSelectedTransaction] = useState<Transaction | null>(null);
+  const [selectedBatch, setSelectedBatch] = useState<Batch | null>(null);
+  const [selectedCollection, setSelectedCollection] = useState<Collection | null>(null);
+  const [valMaterial, setValMaterial] = useState("PET (Polyethylene Terephthalate)");
+  const [valGrade, setValGrade] = useState("Grade A — Clear Hot-Washed Flakes");
+  const [valQty, setValQty] = useState(500);
+  const [valUnit, setValUnit] = useState("KG");
   const [listings, setListings] = useState<Listing[]>([]);
   const [requirements, setRequirements] = useState<BuyerRequirement[]>([]);
   const [materialTypes, setMaterialTypes] = useState<MaterialType[]>([]);
@@ -201,7 +216,9 @@ export default function LoopLinkWorkspace({ initialPage = "Overview" }: { initia
   const [facilities, setFacilities] = useState<Facility[]>([]);
   const [members, setMembers] = useState<OrganizationMember[]>([]);
   const [disputes, setDisputes] = useState<Array<Record<string, unknown>>>([]);
-  const [verifications, setVerifications] = useState<Array<{ status?: string }>>([]);
+  const [verifications, setVerifications] = useState<Array<{ id?: string; verificationType?: string; status?: string; createdAt?: string }>>([]);
+  const [payments, setPayments] = useState<Array<{ id: string; transactionId?: string; amount?: number; currency?: string; status?: string; method?: string; createdAt?: string }>>([]);
+  const [settlements, setSettlements] = useState<Array<{ id: string; amount?: number; currency?: string; status?: string; createdAt?: string }>>([]);
   const [reportSummary, setReportSummary] = useState<ReportSummary | null>(null);
   const [organization, setOrganization] = useState<Organization | null>(null);
   const [logoPreview, setLogoPreview] = useState<string>("");
@@ -386,18 +403,31 @@ export default function LoopLinkWorkspace({ initialPage = "Overview" }: { initia
     setLoading(true);
     setError("");
     try {
-      const [profile, typeData, listingData, requirementData, offerData, transactionData, batchData, disputeData, summaryData] =
-        await Promise.all([
-          authApi.me(),
-          materialsApi.types().catch(() => []),
-          marketplaceApi.listings({ page: 1, limit: 100, status: "PUBLISHED" }),
-          marketplaceApi.requirements({ page: 1, limit: 100, status: "ACTIVE" }),
-          tradingApi.offers(1, 100).catch(() => []),
-          tradingApi.transactions(1, 100),
-          traceabilityApi.batches(activeOrganizationId ?? undefined, 1, 100),
-          complianceApi.disputes().catch(() => []),
-          reportsApi.summary().catch(() => null),
-        ]);
+      const [
+        profile,
+        typeData,
+        listingData,
+        requirementData,
+        offerData,
+        transactionData,
+        batchData,
+        disputeData,
+        summaryData,
+        paymentData,
+        settlementData,
+      ] = await Promise.all([
+        authApi.me(),
+        materialsApi.types().catch(() => []),
+        marketplaceApi.listings({ page: 1, limit: 100, status: "PUBLISHED" }),
+        marketplaceApi.requirements({ page: 1, limit: 100, status: "ACTIVE" }),
+        tradingApi.offers(1, 100).catch(() => []),
+        tradingApi.transactions(1, 100),
+        traceabilityApi.batches(activeOrganizationId ?? undefined, 1, 100),
+        complianceApi.disputes().catch(() => []),
+        reportsApi.summary().catch(() => null),
+        financeApi.payments().catch(() => []),
+        financeApi.settlements().catch(() => []),
+      ]);
       setUser(profile);
       const typeList = await Promise.all(
         typeData.map(async (type) => ({
@@ -415,6 +445,8 @@ export default function LoopLinkWorkspace({ initialPage = "Overview" }: { initia
       setBatches(items(batchData));
       setDisputes(items(disputeData as Array<Record<string, unknown>>));
       setReportSummary(summaryData);
+      setPayments(items(paymentData as Array<{ id: string; transactionId?: string; amount?: number; currency?: string; status?: string; method?: string; createdAt?: string }>));
+      setSettlements(items(settlementData as Array<{ id: string; amount?: number; currency?: string; status?: string; createdAt?: string }>));
       const collectionLists = await Promise.all(
         transactionList.map((tx) => collectionsApi.list({ transactionId: tx.id, page: 1, limit: 100 }).catch(() => []))
       );
@@ -589,6 +621,31 @@ export default function LoopLinkWorkspace({ initialPage = "Overview" }: { initia
           reason: String(form.get("reason")),
         });
         flash("Dispute submitted for compliance review.");
+      } else if (modal === "dispatch" && selectedCollection) {
+        const scheduledAt = String(form.get("scheduledAt") || "");
+        await collectionsApi.createTransportJob({
+          collectionRequestId: selectedCollection.id,
+          vehicleIdentifier: String(form.get("vehicleIdentifier")),
+          driverName: String(form.get("driverName") || "") || undefined,
+          driverPhone: String(form.get("driverPhone") || "") || undefined,
+          scheduledAt: scheduledAt ? new Date(scheduledAt).toISOString() : undefined,
+        });
+        flash("Vehicle and driver dispatched for collection.");
+      } else if (modal === "payment") {
+        await financeApi.createPayment({
+          transactionId: String(form.get("transactionId")),
+          amount: Number(form.get("amount")),
+          currency: "NGN",
+          method: String(form.get("method") || "BANK_TRANSFER"),
+        });
+        flash("Payment recorded in ledger.");
+      } else if (modal === "permit" && activeOrganizationId) {
+        await complianceApi.createVerification({
+          organizationId: activeOrganizationId,
+          verificationType: String(form.get("verificationType")),
+          status: "PENDING",
+        });
+        flash("Compliance permit / certification submitted for verification.");
       } else if ((modal === "offer" || modal === "buy") && selectedListing) {
         const quantity = Number(form.get("quantity"));
         if (modal === "buy") {
@@ -671,6 +728,34 @@ export default function LoopLinkWorkspace({ initialPage = "Overview" }: { initia
   const totalSearchMatches = globalSearchResults
     ? Object.values(globalSearchResults).reduce((sum, list) => sum + list.length, 0)
     : 0;
+
+  const smartMatches = useMemo(() => {
+    const myTypeIds = new Set(
+      listings.filter((l) => l.organization?.id === activeOrganizationId).map((l) => l.materialTypeId)
+    );
+    return requirements.filter((r) => myTypeIds.has(r.materialTypeId));
+  }, [listings, requirements, activeOrganizationId]);
+
+  const valuationResult = useMemo(
+    () => calculateIndicativeValuation(valMaterial, valQty, valUnit, valGrade),
+    [valMaterial, valQty, valUnit, valGrade]
+  );
+
+  const esgMetrics = useMemo(() => {
+    const collectedKg = collections.reduce((sum, c) => sum + toKg(Number(c.estimatedQuantity ?? 0), c.unit), 0);
+    const batchKg = batches.reduce((sum, b) => sum + toKg(Number(b.quantity ?? 0), b.unit), 0);
+    const recoveredKg = transactions.reduce((sum, t) => sum + toKg(Number(t.agreedQuantity ?? 0), t.unit), 0);
+    const co2eSavedKg = batches.reduce((sum, b) => {
+      const val = calculateIndicativeValuation(b.materialType?.name ?? "general", Number(b.quantity ?? 0), b.unit);
+      return sum + val.co2eSavedKg;
+    }, 0);
+    return {
+      collectedKg: Math.round(collectedKg),
+      batchKg: Math.round(batchKg),
+      recoveredKg: Math.round(recoveredKg),
+      co2eSavedKg: Math.round(co2eSavedKg * 10) / 10,
+    };
+  }, [collections, batches, transactions]);
 
   return (
     <div className="ll-shell">
@@ -867,6 +952,16 @@ export default function LoopLinkWorkspace({ initialPage = "Overview" }: { initia
                     ＋ Create collection
                   </button>
                 </>
+              )}
+              {!searchResultsOpen && page === "Finance" && (
+                <button className="ll-btn ll-primary" onClick={() => openModal("payment")}>
+                  ＋ Record payment
+                </button>
+              )}
+              {!searchResultsOpen && page === "Company Profile" && (
+                <button className="ll-btn ll-secondary" onClick={() => openModal("permit")}>
+                  ＋ Add compliance permit
+                </button>
               )}
               {!searchResultsOpen && (page === "Marketplace" || page === "My Listings" || page === "Overview") && (
                 <button className="ll-btn ll-primary" onClick={() => openModal("listing")}>
@@ -1091,38 +1186,139 @@ export default function LoopLinkWorkspace({ initialPage = "Overview" }: { initia
                     <span className="ll-leaf">♧</span>
                   </div>
                   <div className="ll-impact-metrics">
-                    <strong>{batches.length}</strong>
-                    <span>Registered batches</span>
-                    <strong>{transactions.length}</strong>
-                    <span>Transactions recorded</span>
+                    <strong>{esgMetrics.batchKg.toLocaleString()} kg</strong>
+                    <span>Verified batch weight ({batches.length} batches)</span>
+                    <strong>{esgMetrics.co2eSavedKg.toLocaleString()} kg</strong>
+                    <span>Estimated CO₂e avoided</span>
                   </div>
-                  <p className="ll-muted">Environmental impact totals and time-series analytics are not exposed by the current backend.</p>
+                  <p className="ll-muted">
+                    {smartMatches.length > 0
+                      ? `${smartMatches.length} active buyer requirement(s) match your published materials.`
+                      : "Calculated from verified material batches and recovery transactions."}
+                  </p>
                 </Panel>
               </div>
+              {smartMatches.length > 0 && (
+                <Panel className="ll-match-banner">
+                  <div className="ll-panel-head">
+                    <div>
+                      <h2>Smart Buyer Matches ({smartMatches.length})</h2>
+                      <p>Active buyer requirements matching your organisation’s material types.</p>
+                    </div>
+                    <button onClick={() => changePage("Buyer Requirements")}>View all requirements →</button>
+                  </div>
+                  <div className="ll-cards">
+                    {smartMatches.slice(0, 3).map((req) => (
+                      <article className="ll-card" key={req.id}>
+                        <Pill>Smart Match</Pill>
+                        <h3>{req.materialType?.name ?? req.title}</h3>
+                        <p>{req.organization?.name ?? "Verified Buyer"} · {req.location ?? "Nigeria"}</p>
+                        <button
+                          className="ll-btn ll-primary"
+                          onClick={() => {
+                            setSelectedListing(req);
+                            openModal("offer");
+                          }}
+                        >
+                          Submit offer →
+                        </button>
+                      </article>
+                    ))}
+                  </div>
+                </Panel>
+              )}
             </>
           )}
 
           {!searchResultsOpen && (page === "Marketplace" || page === "My Listings") && (
-            <Panel>
-              <div className="ll-panel-head">
-                <div>
-                  <h2>{page === "Marketplace" ? "Available materials" : "Your organisation’s listings"}</h2>
-                  <p>{visibleListings.length} published listings</p>
+            <div className="ll-stack">
+              {page === "Marketplace" && (
+                <Panel>
+                  <div className="ll-panel-head">
+                    <div>
+                      <h2>Material Valuation &amp; Price Intelligence</h2>
+                      <p>Estimate indicative circular market value and CO₂e impact by material type, grade, and weight.</p>
+                    </div>
+                    <Pill>₦{valuationResult.unitPricePerKg.toLocaleString("en-NG")} / kg</Pill>
+                  </div>
+                  <div className="ll-valuation-grid">
+                    <label>
+                      Material type
+                      <select
+                        value={valMaterial}
+                        onChange={(e) => {
+                          setValMaterial(e.target.value);
+                          const found = catalogMaterials.find((m) => m.name === e.target.value);
+                          setValGrade(found?.grades?.[0]?.name ?? "Standard");
+                        }}
+                      >
+                        {catalogMaterials.map((m) => (
+                          <option key={m.id} value={m.name}>
+                            {m.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
+                      Material grade
+                      <select value={valGrade} onChange={(e) => setValGrade(e.target.value)}>
+                        {(catalogMaterials.find((m) => m.name === valMaterial)?.grades ?? []).map((g) => (
+                          <option key={g.id} value={g.name}>
+                            {g.name}
+                          </option>
+                        ))}
+                        <option value="Standard">Standard Grade</option>
+                      </select>
+                    </label>
+                    <label>
+                      Weight
+                      <input type="number" min="1" value={valQty} onChange={(e) => setValQty(Number(e.target.value) || 0)} />
+                    </label>
+                    <label>
+                      Unit
+                      <select value={valUnit} onChange={(e) => setValUnit(e.target.value)}>
+                        <option value="KG">KG</option>
+                        <option value="TONNE">TONNE</option>
+                      </select>
+                    </label>
+                  </div>
+                  <div className="ll-valuation-summary">
+                    <div>
+                      <span>Indicative Gross Value</span>
+                      <strong>{money(valuationResult.estimatedTotalNgn, "NGN")}</strong>
+                    </div>
+                    <div>
+                      <span>Normalized Weight</span>
+                      <strong>{valuationResult.weightKg.toLocaleString()} kg</strong>
+                    </div>
+                    <div>
+                      <span>Estimated CO₂e Avoided</span>
+                      <strong>{valuationResult.co2eSavedKg.toLocaleString()} kg CO₂e</strong>
+                    </div>
+                  </div>
+                </Panel>
+              )}
+              <Panel>
+                <div className="ll-panel-head">
+                  <div>
+                    <h2>{page === "Marketplace" ? "Available materials" : "Your organisation’s listings"}</h2>
+                    <p>{visibleListings.length} published listings</p>
+                  </div>
+                  <Pill>Live marketplace</Pill>
                 </div>
-                <Pill>Live marketplace</Pill>
-              </div>
-              <ListingTable
-                rows={visibleListings}
-                onSelect={(item) => {
-                  setSelectedListing(item);
-                  openModal("offer");
-                }}
-                onBuy={(item) => {
-                  setSelectedListing(item);
-                  openModal("buy");
-                }}
-              />
-            </Panel>
+                <ListingTable
+                  rows={visibleListings}
+                  onSelect={(item) => {
+                    setSelectedListing(item);
+                    openModal("offer");
+                  }}
+                  onBuy={(item) => {
+                    setSelectedListing(item);
+                    openModal("buy");
+                  }}
+                />
+              </Panel>
+            </div>
           )}
 
           {!searchResultsOpen && page === "Buyer Requirements" && (
@@ -1409,6 +1605,28 @@ export default function LoopLinkWorkspace({ initialPage = "Overview" }: { initia
                           <span>Scheduled</span>
                           <strong>{item.scheduledAt ? new Date(String(item.scheduledAt)).toLocaleString() : "Not scheduled"}</strong>
                         </div>
+                        <div className="ll-stepper">
+                          {["REQUESTED", "ASSIGNED", "PICKED_UP", "DELIVERED"].map((step) => {
+                            const order = ["REQUESTED", "ACCEPTED", "ASSIGNED", "SCHEDULED", "IN_PROGRESS", "PICKED_UP", "DELIVERED"];
+                            const activeIdx = order.indexOf(item.status);
+                            const stepIdx = order.indexOf(step);
+                            return (
+                              <span key={step} className={activeIdx >= stepIdx ? "done" : ""}>
+                                {step.replace("_", " ")}
+                              </span>
+                            );
+                          })}
+                        </div>
+                        <button
+                          type="button"
+                          className="ll-btn ll-secondary"
+                          onClick={() => {
+                            setSelectedCollection(item);
+                            openModal("dispatch");
+                          }}
+                        >
+                          Dispatch vehicle &amp; driver
+                        </button>
                       </article>
                     ))}
                   </div>
@@ -1444,6 +1662,16 @@ export default function LoopLinkWorkspace({ initialPage = "Overview" }: { initia
                         <span>Batch ID</span>
                         <strong>{item.id}</strong>
                       </div>
+                      <button
+                        type="button"
+                        className="ll-btn ll-primary"
+                        onClick={() => {
+                          setSelectedBatch(item);
+                          openModal("passport");
+                        }}
+                      >
+                        QR Passport &amp; Custody →
+                      </button>
                     </article>
                   ))}
                 </div>
@@ -1451,6 +1679,95 @@ export default function LoopLinkWorkspace({ initialPage = "Overview" }: { initia
                 <Empty title="No traceability batches yet" detail="Register a batch to begin recording its material journey." />
               )}
             </Panel>
+          )}
+
+          {!searchResultsOpen && page === "Finance" && (
+            <div className="ll-stack">
+              <div className="ll-stats">
+                <div>
+                  <span>Total payments</span>
+                  <strong>{payments.length}</strong>
+                  <small>Ledger entries</small>
+                </div>
+                <div>
+                  <span>Paid / Settled</span>
+                  <strong>{money(payments.filter((p) => p.status === "PAID").reduce((s, p) => s + Number(p.amount ?? 0), 0))}</strong>
+                  <small>Confirmed funds</small>
+                </div>
+                <div>
+                  <span>Pending settlement</span>
+                  <strong>{money(payments.filter((p) => p.status !== "PAID").reduce((s, p) => s + Number(p.amount ?? 0), 0))}</strong>
+                  <small>Awaiting confirmation</small>
+                </div>
+                <div>
+                  <span>Settlements</span>
+                  <strong>{settlements.length}</strong>
+                  <small>Payout batches</small>
+                </div>
+              </div>
+              <Panel>
+                <div className="ll-panel-head">
+                  <div>
+                    <h2>Financial Ledger &amp; Payments</h2>
+                    <p>Track transaction payments, confirmations, and settlements.</p>
+                  </div>
+                  <button className="ll-btn ll-primary" onClick={() => openModal("payment")}>
+                    ＋ Record payment
+                  </button>
+                </div>
+                {payments.length ? (
+                  <div className="ll-table-wrap">
+                    <table className="ll-table">
+                      <thead>
+                        <tr>
+                          <th>Payment ID</th>
+                          <th>Transaction</th>
+                          <th>Amount</th>
+                          <th>Method</th>
+                          <th>Status</th>
+                          <th />
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {payments.map((p) => (
+                          <tr key={p.id}>
+                            <td>
+                              <strong>{p.id.slice(0, 10)}</strong>
+                            </td>
+                            <td>{p.transactionId ?? "—"}</td>
+                            <td>{money(p.amount, p.currency ?? "NGN")}</td>
+                            <td>{p.method ?? "TRANSFER"}</td>
+                            <td>
+                              <Pill>{p.status ?? "PENDING"}</Pill>
+                            </td>
+                            <td>
+                              {p.status !== "PAID" && (
+                                <button
+                                  className="ll-text-btn"
+                                  onClick={async () => {
+                                    try {
+                                      await financeApi.confirmPayment(p.id);
+                                      flash("Payment confirmed.");
+                                      await loadWorkspace();
+                                    } catch (err) {
+                                      flash(err instanceof Error ? err.message : "Could not confirm payment.");
+                                    }
+                                  }}
+                                >
+                                  Confirm payment
+                                </button>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <Empty title="No payments recorded" detail="Record a payment against a transaction to begin ledger reconciliation." />
+                )}
+              </Panel>
+            </div>
           )}
 
           {!searchResultsOpen && page === "Facilities" && (
@@ -1635,56 +1952,132 @@ export default function LoopLinkWorkspace({ initialPage = "Overview" }: { initia
                   </button>
                 </div>
               </form>
+
+              <div className="ll-compliance-vault">
+                <div className="ll-panel-head">
+                  <div>
+                    <h2>Compliance &amp; Permits Vault</h2>
+                    <p>Track LAWMA, NESREA, CAC, and ISO 14001 verification records.</p>
+                  </div>
+                  <button type="button" className="ll-btn ll-secondary" onClick={() => openModal("permit")}>
+                    ＋ Submit permit
+                  </button>
+                </div>
+                {verifications.length ? (
+                  <div className="ll-cards">
+                    {verifications.map((v, idx) => (
+                      <article className="ll-card" key={v.id ?? idx}>
+                        <Pill>{v.status ?? "PENDING"}</Pill>
+                        <h3>{String(v.verificationType ?? "ORGANIZATION_VERIFICATION").replaceAll("_", " ")}</h3>
+                        <p>{v.createdAt ? `Submitted ${new Date(v.createdAt).toLocaleDateString()}` : "Active compliance record"}</p>
+                      </article>
+                    ))}
+                  </div>
+                ) : (
+                  <Empty title="No compliance permits submitted" detail="Submit your regulatory permits and certifications to earn a Verified badge." />
+                )}
+              </div>
             </Panel>
           )}
 
           {!searchResultsOpen && page === "Reports" && (
-            <Panel>
-              <div className="ll-panel-head">
-                <div>
-                  <h2>Workspace report</h2>
-                  <p>Live operational and recovery summary from the backend.</p>
+            <div className="ll-stack">
+              <Panel>
+                <div className="ll-panel-head">
+                  <div>
+                    <h2>Verified Environmental Impact &amp; ESG Report</h2>
+                    <p>Distinguishes collected material, verified batches, and recovered output.</p>
+                  </div>
+                  <button
+                    className="ll-btn ll-primary"
+                    onClick={() => {
+                      const csv = [
+                        "Metric,Value,Unit",
+                        `Collected Material,${esgMetrics.collectedKg},KG`,
+                        `Verified Batch Weight,${esgMetrics.batchKg},KG`,
+                        `Recovered / Traded Weight,${esgMetrics.recoveredKg},KG`,
+                        `Estimated CO2e Avoided,${esgMetrics.co2eSavedKg},KG CO2e`,
+                      ].join("\n");
+                      const link = document.createElement("a");
+                      link.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+                      link.download = "looplink-esg-impact-report.csv";
+                      link.click();
+                      URL.revokeObjectURL(link.href);
+                    }}
+                  >
+                    ↓ Export ESG Impact CSV
+                  </button>
                 </div>
-                <button
-                  className="ll-btn ll-secondary"
-                  onClick={() => {
-                    const csv = [
-                      "Listing,Quantity,Unit,Price,Currency,Status",
-                      ...listings.map((item) =>
-                        [item.title, item.quantity, item.unit, item.askingPrice ?? "", item.currency ?? "NGN", item.status]
-                          .map((v) => '"' + String(v).replaceAll('"', '""') + '"')
-                          .join(",")
-                      ),
-                    ].join("\n");
-                    const link = document.createElement("a");
-                    link.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
-                    link.download = "looplink-listings.csv";
-                    link.click();
-                    URL.revokeObjectURL(link.href);
-                  }}
-                >
-                  ↓ Export listings CSV
-                </button>
-              </div>
-              <div className="ll-stats">
-                <div>
-                  <span>Listings</span>
-                  <strong>{reportSummary?.listingsCount ?? listings.length}</strong>
+                <div className="ll-stats">
+                  <div>
+                    <span>Collected weight</span>
+                    <strong>{esgMetrics.collectedKg.toLocaleString()} kg</strong>
+                    <small>{collections.length} collection requests</small>
+                  </div>
+                  <div>
+                    <span>Verified batch weight</span>
+                    <strong>{esgMetrics.batchKg.toLocaleString()} kg</strong>
+                    <small>{batches.length} registered batches</small>
+                  </div>
+                  <div>
+                    <span>Recovered / traded</span>
+                    <strong>{esgMetrics.recoveredKg.toLocaleString()} kg</strong>
+                    <small>{transactions.length} transactions</small>
+                  </div>
+                  <div>
+                    <span>Estimated CO₂e avoided</span>
+                    <strong>{esgMetrics.co2eSavedKg.toLocaleString()} kg</strong>
+                    <small>Material-specific factors</small>
+                  </div>
                 </div>
-                <div>
-                  <span>Transactions</span>
-                  <strong>{reportSummary?.transactionsCount ?? transactions.length}</strong>
+              </Panel>
+              <Panel>
+                <div className="ll-panel-head">
+                  <div>
+                    <h2>Workspace report</h2>
+                    <p>Live operational and recovery summary from the backend.</p>
+                  </div>
+                  <button
+                    className="ll-btn ll-secondary"
+                    onClick={() => {
+                      const csv = [
+                        "Listing,Quantity,Unit,Price,Currency,Status",
+                        ...listings.map((item) =>
+                          [item.title, item.quantity, item.unit, item.askingPrice ?? "", item.currency ?? "NGN", item.status]
+                            .map((v) => '"' + String(v).replaceAll('"', '""') + '"')
+                            .join(",")
+                        ),
+                      ].join("\n");
+                      const link = document.createElement("a");
+                      link.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+                      link.download = "looplink-listings.csv";
+                      link.click();
+                      URL.revokeObjectURL(link.href);
+                    }}
+                  >
+                    ↓ Export listings CSV
+                  </button>
                 </div>
-                <div>
-                  <span>Total volume</span>
-                  <strong>{reportSummary ? `${reportSummary.totalVolume.toLocaleString()} units` : "—"}</strong>
+                <div className="ll-stats">
+                  <div>
+                    <span>Listings</span>
+                    <strong>{reportSummary?.listingsCount ?? listings.length}</strong>
+                  </div>
+                  <div>
+                    <span>Transactions</span>
+                    <strong>{reportSummary?.transactionsCount ?? transactions.length}</strong>
+                  </div>
+                  <div>
+                    <span>Total volume</span>
+                    <strong>{reportSummary ? `${reportSummary.totalVolume.toLocaleString()} units` : "—"}</strong>
+                  </div>
+                  <div>
+                    <span>Trade value</span>
+                    <strong>{reportSummary ? money(reportSummary.totalValue) : "—"}</strong>
+                  </div>
                 </div>
-                <div>
-                  <span>Trade value</span>
-                  <strong>{reportSummary ? money(reportSummary.totalValue) : "—"}</strong>
-                </div>
-              </div>
-            </Panel>
+              </Panel>
+            </div>
           )}
 
           {!searchResultsOpen && page === "Settings" && (
@@ -1744,6 +2137,10 @@ export default function LoopLinkWorkspace({ initialPage = "Overview" }: { initia
                 verifyWeight: "Verify scale weight",
                 dispute: "Raise a dispute",
                 buy: "Purchase material",
+                passport: "Material Batch QR Passport",
+                dispatch: "Dispatch Vehicle & Driver",
+                payment: "Record Transaction Payment",
+                permit: "Submit Compliance Permit",
               } as Record<Exclude<Modal, null>, string>
             )[modal]
           }
@@ -2074,10 +2471,112 @@ export default function LoopLinkWorkspace({ initialPage = "Overview" }: { initia
                 </label>
               </>
             )}
+            {modal === "passport" && selectedBatch && (
+              <div className="ll-passport ll-full">
+                <div className="ll-qr-box">
+                  <svg viewBox="0 0 21 21" className="ll-qr-svg" role="img" aria-label={`QR code for ${selectedBatch.batchNumber}`}>
+                    {buildQrMatrix(`LOOPLINK:${selectedBatch.id}:${selectedBatch.batchNumber}`).map((row, r) =>
+                      row.map((on, c) =>
+                        on ? <rect key={`${r}-${c}`} x={c} y={r} width={1} height={1} fill="currentColor" /> : null
+                      )
+                    )}
+                  </svg>
+                </div>
+                <div className="ll-passport-meta">
+                  <Pill>{selectedBatch.status}</Pill>
+                  <h3>{selectedBatch.batchNumber}</h3>
+                  <p>{selectedBatch.materialType?.name ?? "Recyclable Material Batch"}</p>
+                  <div className="ll-passport-facts">
+                    <span>
+                      <small>Verified Quantity</small>
+                      <strong>
+                        {selectedBatch.quantity} {selectedBatch.unit}
+                      </strong>
+                    </span>
+                    <span>
+                      <small>Passport ID</small>
+                      <strong>{selectedBatch.id}</strong>
+                    </span>
+                  </div>
+                  <div className="ll-stepper">
+                    <span className="done">CREATED</span>
+                    <span className={selectedBatch.status !== "AVAILABLE" ? "done" : ""}>WEIGHED</span>
+                    <span className={selectedBatch.status === "IN_TRANSIT" || selectedBatch.status === "DELIVERED" || selectedBatch.status === "PROCESSED" ? "done" : ""}>IN TRANSIT</span>
+                    <span className={selectedBatch.status === "PROCESSED" ? "done" : ""}>RECOVERED</span>
+                  </div>
+                </div>
+              </div>
+            )}
+            {modal === "dispatch" && selectedCollection && (
+              <>
+                <p className="ll-form-note ll-full">Collection {selectedCollection.id.slice(0, 8)} · {selectedCollection.estimatedQuantity} {selectedCollection.unit}</p>
+                <label className="ll-full">
+                  Vehicle identifier / Plate number
+                  <input name="vehicleIdentifier" required placeholder="e.g. LAG-482-XK" />
+                </label>
+                <label>
+                  Driver name
+                  <input name="driverName" placeholder="e.g. Ibrahim Musa" />
+                </label>
+                <label>
+                  Driver phone
+                  <input name="driverPhone" placeholder="+234 800 000 0000" />
+                </label>
+                <label className="ll-full">
+                  Scheduled dispatch time
+                  <input name="scheduledAt" type="datetime-local" />
+                </label>
+              </>
+            )}
+            {modal === "payment" && (
+              <>
+                <label className="ll-full">
+                  Transaction
+                  <select name="transactionId" required defaultValue="">
+                    <option value="" disabled>Select transaction</option>
+                    {transactions.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.reference} · {money(t.totalAmount, t.currency)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  Amount (NGN)
+                  <input name="amount" type="number" min="1" step="0.01" required />
+                </label>
+                <label>
+                  Payment method
+                  <select name="method">
+                    <option value="BANK_TRANSFER">Bank Transfer</option>
+                    <option value="ESCROW">Escrow Wallet</option>
+                    <option value="CARD">Card</option>
+                  </select>
+                </label>
+              </>
+            )}
+            {modal === "permit" && (
+              <>
+                <label className="ll-full">
+                  Permit / Certification Type
+                  <select name="verificationType">
+                    <option value="LAWMA_PERMIT">LAWMA Waste Operator Permit</option>
+                    <option value="NESREA_PERMIT">NESREA Environmental Permit</option>
+                    <option value="CAC_REGISTRATION">CAC Business Registration</option>
+                    <option value="ISO_14001">ISO 14001 Environmental Management</option>
+                    <option value="ORGANIZATION_VERIFICATION">General Organisation Verification</option>
+                  </select>
+                </label>
+                <p className="ll-form-note ll-full">
+                  Submitting a permit creates a compliance verification record for your organisation.
+                </p>
+              </>
+            )}
             <div className="ll-form-actions">
               <button type="button" className="ll-btn ll-secondary" onClick={() => setModal(null)}>
-                Cancel
+                {modal === "passport" ? "Close" : "Cancel"}
               </button>
+              {modal !== "passport" && (
               <button type="submit" className="ll-btn ll-primary">
                 {modal === "listing"
                   ? "Publish listing"
@@ -2097,10 +2596,17 @@ export default function LoopLinkWorkspace({ initialPage = "Overview" }: { initia
                                 ? "Record weight"
                                 : modal === "dispute"
                                   ? "Submit dispute"
-                                  : modal === "buy"
-                                    ? "Confirm purchase"
-                                    : "Submit offer"}
+                                  : modal === "dispatch"
+                                    ? "Dispatch vehicle"
+                                    : modal === "payment"
+                                      ? "Record payment"
+                                      : modal === "permit"
+                                        ? "Submit permit"
+                                        : modal === "buy"
+                                          ? "Confirm purchase"
+                                          : "Submit offer"}
               </button>
+              )}
             </div>
           </form>
         </ModalShell>
